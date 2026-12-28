@@ -21,10 +21,30 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Set up JDK 17
+      - name: Check Firebase google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "Restored app/google-services.json from GitHub Secrets."
+          fi
+
+          if [ ! -f app/google-services.json ]; then
+            MSG="Missing app/google-services.json. Add it to the repository OR add its contents as a GitHub Actions secret named GOOGLE_SERVICES_JSON so R.string.default_web_client_id can be generated."
+            echo "::error::$MSG"
+            {
+              echo "### ❌ Missing Required Firebase Config"
+              echo "$MSG"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "Found app/google-services.json ($(wc -c < app/google-services.json) bytes)."
+
+      - name: Set up JDK 21
         uses: actions/setup-java@v6
         with:
-          java-version: "17"
+          java-version: "21"
           distribution: "temurin"
 
       - name: Configure Android SDK and accept licenses
@@ -61,17 +81,20 @@ jobs:
           yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
           set -o pipefail
 
-          # Ensure licenses directory is populated even for newer SDK releases
+          # Populate standard and preview license hashes
           mkdir -p "$SDK_DIR/licenses"
-          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n" >> "$SDK_DIR/licenses/android-sdk-license"
+          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n8933bad161af4178b1185d1a37fbf41ea5269c55\n" >> "$SDK_DIR/licenses/android-sdk-license"
+          printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n" >> "$SDK_DIR/licenses/android-sdk-preview-license"
 
-          # Install platform-tools and exact API 37 packages when available in repository
+          # Install platform-tools and exact API 37 packages when available
           "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools"
           SDK_LIST="$("$SDKMANAGER" --sdk_root="$SDK_DIR" --list 2>/dev/null || true)"
           if grep -qE "^[[:space:]]*platforms;android-37\.0([[:space:]|]|$)" <<< "$SDK_LIST"; then
             "$SDKMANAGER" --sdk_root="$SDK_DIR" "platforms;android-37.0"
           elif grep -qE "^[[:space:]]*platforms;android-37([[:space:]|]|$)" <<< "$SDK_LIST"; then
             "$SDKMANAGER" --sdk_root="$SDK_DIR" "platforms;android-37"
+          else
+            echo "::warning::platforms;android-37(.0) not found in sdkmanager --list; Gradle will attempt resolution."
           fi
           if grep -qE "^[[:space:]]*build-tools;37\.0\.0([[:space:]|]|$)" <<< "$SDK_LIST"; then
             "$SDKMANAGER" --sdk_root="$SDK_DIR" "build-tools;37.0.0"
@@ -94,7 +117,7 @@ jobs:
             tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
             echo "Restored debug.keystore from debug.keystore.base64."
           else
-            echo "::warning::No debug.keystore.base64 found; generating a temporary debug keystore."
+            echo "::warning::No debug.keystore.base64 found; generating a temporary debug keystore (add DEBUG_KEYSTORE_BASE64 secret for registered Google Sign-In SHA-1)."
             keytool -genkeypair \
               -keystore debug.keystore \
               -storepass android \
@@ -111,7 +134,26 @@ jobs:
         run: |
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
-          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+          set +e
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace > /tmp/gradle-build.log 2>&1
+          STATUS=$?
+          set -e
+          cat /tmp/gradle-build.log
+          if [ "$STATUS" -ne 0 ]; then
+            SUMMARY=$(grep -E "(^e: |FAILURE:|What went wrong:|> Could not |> Execution failed|> A failure|Unresolved reference)" /tmp/gradle-build.log | head -n 25 || true)
+            echo "::error::Gradle assembleDebug failed. See Job Summary for exact details."
+            {
+              echo "### ❌ Gradle Build Failure Details"
+              echo '```text'
+              if [ -n "$SUMMARY" ]; then
+                echo "$SUMMARY"
+              else
+                tail -n 40 /tmp/gradle-build.log
+              fi
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit "$STATUS"
+          fi
 
       - name: Prepare APK artifact
         run: |
