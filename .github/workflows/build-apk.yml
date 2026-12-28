@@ -165,6 +165,7 @@ jobs:
               -alias androiddebugkey \
               -keypass android \
               -keyalg RSA \
+              -sigalg SHA256withRSA \
               -keysize 2048 \
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
@@ -202,10 +203,49 @@ jobs:
             exit "$STATUS"
           fi
 
-      - name: Prepare APK artifact
+      - name: Align, sign (v1+v2+v3), and verify APK artifact
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/*.apk dist/Bareedak-debug.apk
+          RAW_APK="$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n 1)"
+          if [ -z "$RAW_APK" ] || [ ! -f "$RAW_APK" ]; then
+            echo "::error::No debug APK found in app/build/outputs/apk/debug/"
+            exit 1
+          fi
+
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          ZIPALIGN="$(find "$SDK_DIR/build-tools" -name zipalign -type f | sort -V | tail -n 1)"
+          APKSIGNER="$(find "$SDK_DIR/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          echo "Using zipalign: $ZIPALIGN"
+          echo "Using apksigner: $APKSIGNER"
+
+          if "$ZIPALIGN" -f -P 16 4 "$RAW_APK" /tmp/bareedak-aligned.apk 2>/dev/null; then
+            ALIGN_FLAG="-P 16"
+          else
+            "$ZIPALIGN" -f -p 4 "$RAW_APK" /tmp/bareedak-aligned.apk
+            ALIGN_FLAG="-p"
+          fi
+          "$APKSIGNER" sign \
+            --ks debug.keystore \
+            --ks-key-alias androiddebugkey \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --min-sdk-version 21 \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out dist/Bareedak-debug.apk \
+            /tmp/bareedak-aligned.apk
+
+          "$ZIPALIGN" -c $ALIGN_FLAG 4 dist/Bareedak-debug.apk
+          VERIFY_OUT="$("$APKSIGNER" verify --verbose --min-sdk-version 21 --print-certs dist/Bareedak-debug.apk)"
+          echo "$VERIFY_OUT"
+          {
+            echo "### ✅ APK Signed & Verified"
+            echo '```text'
+            echo "$VERIFY_OUT" | grep -E "^(Verifies|Verified using|Number of signers|V.*SHA-1|V.*SHA-256)" || true
+            ls -lh dist/Bareedak-debug.apk
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
           ls -lh dist/
 
       - name: Upload APK artifact
