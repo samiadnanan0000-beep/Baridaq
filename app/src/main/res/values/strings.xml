@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">بَريدك</string>
+    <string name="tagline">رسائل نصية بأرقام افتراضية من 6 أرقام</string>
+    <string name="sign_in_google">تسجيل الدخول باستخدام Google</string>
+    <string name="tab_chats">المحادثات</string>
+    <string name="tab_directory">رقمي وجهاتي</string>
+    <string name="tab_settings">الإعدادات</string>
+</resources>

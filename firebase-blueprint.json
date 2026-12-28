@@ -1,0 +1,105 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile storing their unique 6-digit virtual number without exposing PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "Display name shown in chats (1-40 chars)." },
+        "virtualNumber": { "type": "string", "description": "Unique 6-digit virtual number (100000-999999)." },
+        "aboutText": { "type": "string", "description": "Short bio/status line (0-120 chars)." },
+        "avatarColorIndex": { "type": "integer", "description": "Deterministic avatar palette index (0-7)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of account creation (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last profile update (FieldValue.serverTimestamp())." }
+      },
+      "required": ["uid", "displayName", "virtualNumber", "aboutText", "avatarColorIndex", "createdAt", "updatedAt"]
+    },
+    "VirtualNumberEntry": {
+      "title": "VirtualNumberEntry",
+      "description": "Atomic 6-digit virtual number directory reservation for exact-number lookup.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "virtualNumber": { "type": "string", "description": "Unique 6-digit virtual number matching document ID." },
+        "displayName": { "type": "string", "description": "Public display name for chat lookup." },
+        "aboutText": { "type": "string", "description": "Short public bio/status." },
+        "avatarColorIndex": { "type": "integer", "description": "Avatar palette index (0-7)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["uid", "virtualNumber", "displayName", "aboutText", "avatarColorIndex", "createdAt", "updatedAt"]
+    },
+    "SavedContact": {
+      "title": "SavedContact",
+      "description": "User-saved friend virtual number with a custom nickname.",
+      "type": "object",
+      "properties": {
+        "virtualNumber": { "type": "string", "description": "Friend's 6-digit virtual number." },
+        "contactUid": { "type": "string", "description": "Friend's Firebase Auth UID." },
+        "nickname": { "type": "string", "description": "Custom display nickname (1-40 chars)." },
+        "avatarColorIndex": { "type": "integer", "description": "Avatar palette index (0-7)." },
+        "addedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["virtualNumber", "contactUid", "nickname", "avatarColorIndex", "addedAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "1-to-1 conversation summary with deterministic sorted UID document ID.",
+      "type": "object",
+      "properties": {
+        "participantUids": { "type": "array", "description": "Exactly 2 distinct participant UIDs." },
+        "participantNumbers": { "type": "object", "description": "Map of UID to 6-digit virtual number." },
+        "participantNames": { "type": "object", "description": "Map of UID to display name." },
+        "participantColors": { "type": "object", "description": "Map of UID to avatar color index." },
+        "lastMessageText": { "type": "string", "description": "Preview snippet of the most recent message." },
+        "lastMessageSenderId": { "type": "string", "description": "UID of the last message sender." },
+        "lastMessageAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "unreadCounts": { "type": "object", "description": "Map of UID to unread message count." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["participantUids", "participantNumbers", "participantNames", "participantColors", "lastMessageText", "lastMessageSenderId", "lastMessageAt", "unreadCounts", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Text message inside a 1-to-1 conversation with optional reply metadata, per-user emoji reactions, and read receipts.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "description": "UID of message author." },
+        "participantUids": { "type": "array", "description": "Denormalized list of 2 participant UIDs." },
+        "text": { "type": "string", "description": "Message body (1-2000 chars)." },
+        "replyToMessageId": { "type": "string", "description": "Optional referenced message ID." },
+        "replyToText": { "type": "string", "description": "Optional quoted message snippet." },
+        "replyToSenderId": { "type": "string", "description": "Optional UID of quoted message author." },
+        "reactions": { "type": "object", "description": "Map of UID to single emoji reaction string." },
+        "readBy": { "type": "array", "description": "List of participant UIDs who read the message." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["senderId", "participantUids", "text", "reactions", "readBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile documents."
+    },
+    "/virtualNumbers/{number}": {
+      "schema": { "$ref": "#/entities/VirtualNumberEntry" },
+      "description": "Exact-match directory mapping unique 6-digit virtual numbers to user summaries."
+    },
+    "/users/{userId}/contacts/{contactNumber}": {
+      "schema": { "$ref": "#/entities/SavedContact" },
+      "description": "Owner-only saved virtual number contacts."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Participant-isolated 1-to-1 conversation metadata."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Participant-isolated text messages with reactions and read receipts."
+    }
+  }
+}

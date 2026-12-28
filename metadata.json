@@ -1,0 +1,6 @@
+{
+  "name": "بَريدك",
+  "description": "تطبيق مراسلة نصية فورية يعمل بأرقام افتراضية فريدة من 6 أرقام مع ردود وتفاعلات بالإيموجي.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
