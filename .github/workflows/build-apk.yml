@@ -21,7 +21,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Check Firebase google-services.json
+      - name: Verify Firebase configuration files
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
@@ -31,7 +31,7 @@ jobs:
           fi
 
           if [ ! -f app/google-services.json ]; then
-            MSG="Missing app/google-services.json. Add it to the repository OR add its contents as a GitHub Actions secret named GOOGLE_SERVICES_JSON so R.string.default_web_client_id can be generated."
+            MSG="Missing app/google-services.json. AI Studio excludes this file when pushing to GitHub. Add its contents as a GitHub Actions secret named GOOGLE_SERVICES_JSON (Settings -> Secrets and variables -> Actions) OR upload app/google-services.json to the repository."
             echo "::error::$MSG"
             {
               echo "### ❌ Missing Required Firebase Config"
@@ -39,7 +39,36 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
-          echo "Found app/google-services.json ($(wc -c < app/google-services.json) bytes)."
+
+          python3 - <<'PY'
+          import json, sys
+          try:
+              with open("app/google-services.json", "r", encoding="utf-8-sig") as f:
+                  data = json.load(f)
+          except Exception as e:
+              print(f"::error::app/google-services.json is not valid JSON: {e}")
+              sys.exit(1)
+
+          clients = [
+              c.get("client_info", {}).get("android_client_info", {}).get("package_name")
+              for c in data.get("client", [])
+          ]
+          if "com.aistudio.bareedak.kzvqpm" not in clients:
+              print(f"::error::app/google-services.json does not contain package com.aistudio.bareedak.kzvqpm (found: {clients})")
+              sys.exit(1)
+          print("Verified app/google-services.json for com.aistudio.bareedak.kzvqpm.")
+          PY
+
+          if [ ! -f app/src/main/res/values/firebase_applet_config.xml ] || ! grep -q "firestore_database_id" app/src/main/res/values/firebase_applet_config.xml; then
+            MSG="Missing app/src/main/res/values/firebase_applet_config.xml with firestore_database_id."
+            echo "::error::$MSG"
+            {
+              echo "### ❌ Missing Firestore Database Config"
+              echo "$MSG"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "Verified app/src/main/res/values/firebase_applet_config.xml."
 
       - name: Set up JDK 21
         uses: actions/setup-java@v6
