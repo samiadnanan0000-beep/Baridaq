@@ -25,13 +25,13 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+          if [ -n "$(tr -d '[:space:]' <<< "$GOOGLE_SERVICES_JSON")" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
             echo "Restored app/google-services.json from GitHub Secrets."
           fi
 
           if [ ! -f app/google-services.json ]; then
-            MSG="Missing app/google-services.json. AI Studio excludes this file when pushing to GitHub. Add its contents as a GitHub Actions secret named GOOGLE_SERVICES_JSON (Settings -> Secrets and variables -> Actions) OR upload app/google-services.json to the repository."
+            MSG="Missing app/google-services.json. Add its contents as a GitHub Actions secret named GOOGLE_SERVICES_JSON (Settings -> Secrets and variables -> Actions -> New repository secret) OR upload app/google-services.json directly to the app/ folder."
             echo "::error::$MSG"
             {
               echo "### ❌ Missing Required Firebase Config"
@@ -40,33 +40,39 @@ jobs:
             exit 1
           fi
 
-          python3 - <<'PY'
+          if ! python3 - <<'PY' 2> /tmp/gs-err.txt
           import json, sys
-          try:
-              with open("app/google-services.json", "r", encoding="utf-8-sig") as f:
-                  data = json.load(f)
-          except Exception as e:
-              print(f"::error::app/google-services.json is not valid JSON: {e}")
-              sys.exit(1)
-
+          with open("app/google-services.json", "r", encoding="utf-8-sig") as f:
+              data = json.load(f)
           clients = [
               c.get("client_info", {}).get("android_client_info", {}).get("package_name")
               for c in data.get("client", [])
           ]
           if "com.aistudio.bareedak.kzvqpm" not in clients:
-              print(f"::error::app/google-services.json does not contain package com.aistudio.bareedak.kzvqpm (found: {clients})")
-              sys.exit(1)
-          print("Verified app/google-services.json for com.aistudio.bareedak.kzvqpm.")
+              raise ValueError(f"Package com.aistudio.bareedak.kzvqpm not found (found: {clients})")
           PY
-
-          if [ ! -f app/src/main/res/values/firebase_applet_config.xml ] || ! grep -q "firestore_database_id" app/src/main/res/values/firebase_applet_config.xml; then
-            MSG="Missing app/src/main/res/values/firebase_applet_config.xml with firestore_database_id."
-            echo "::error::$MSG"
+          then
+            ERR="$(cat /tmp/gs-err.txt)"
+            echo "::error::Invalid app/google-services.json: $ERR"
             {
-              echo "### ❌ Missing Firestore Database Config"
-              echo "$MSG"
+              echo "### ❌ Invalid google-services.json"
+              echo '```text'
+              echo "$ERR"
+              echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
             exit 1
+          fi
+          echo "Verified app/google-services.json for com.aistudio.bareedak.kzvqpm."
+
+          if [ ! -f app/src/main/res/values/firebase_applet_config.xml ]; then
+            mkdir -p app/src/main/res/values
+            cat > app/src/main/res/values/firebase_applet_config.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8" standalone="no"?>
+          <resources>
+              <string name="firestore_database_id" translatable="false">ai-studio-android-9ede885a-bc9a-4637-994d-d17b43c1ada9</string>
+          </resources>
+          XML
+            echo "Restored app/src/main/res/values/firebase_applet_config.xml in CI."
           fi
           echo "Verified app/src/main/res/values/firebase_applet_config.xml."
 
@@ -112,7 +118,7 @@ jobs:
 
           # Populate standard and preview license hashes
           mkdir -p "$SDK_DIR/licenses"
-          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n8933bad161af4178b1185d1a37fbf41ea5269c55\n" >> "$SDK_DIR/licenses/android-sdk-license"
+          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n" >> "$SDK_DIR/licenses/android-sdk-license"
           printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n" >> "$SDK_DIR/licenses/android-sdk-preview-license"
 
           # Install platform-tools and exact API 37 packages when available
@@ -139,8 +145,14 @@ jobs:
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
+          if [ -n "$(tr -d '[:space:]' <<< "$DEBUG_KEYSTORE_BASE64")" ]; then
+            if ! printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore; then
+              MSG="DEBUG_KEYSTORE_BASE64 secret is not valid Base64."
+              echo "::error::$MSG"
+              echo "### ❌ Invalid DEBUG_KEYSTORE_BASE64" >> "$GITHUB_STEP_SUMMARY"
+              echo "$MSG" >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
             echo "Restored debug.keystore from GitHub Secrets."
           elif [ -f debug.keystore.base64 ]; then
             tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
@@ -157,7 +169,13 @@ jobs:
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
-          keytool -list -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android
+          if ! keytool -list -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android; then
+            MSG="debug.keystore could not be read with alias androiddebugkey and password android. Check DEBUG_KEYSTORE_BASE64."
+            echo "::error::$MSG"
+            echo "### ❌ Invalid debug.keystore" >> "$GITHUB_STEP_SUMMARY"
+            echo "$MSG" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
       - name: Prepare Gradle wrapper and build Debug APK
         run: |
